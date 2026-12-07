@@ -195,4 +195,7 @@ class CLIImageGenerator(io.ComfyNode):
             if keep_temp:
                 print(f"CLI Image Generator temporary directory: {temp_dir}", flush=True)
             else:
-                shutil.rmtree(temp_dir)
+                try:
+                    shutil.rmtree(temp_dir)
+                except OSError as exc:
+                    print(f"CLI Image Generator could not remove temporary directory {temp_dir}: {exc}", flush=True)

@@ -214,6 +214,23 @@ class NodeTests(unittest.TestCase):
             if paths:
                 shutil.rmtree(paths[0])
 
+    @patch("nodes.shutil.which", return_value="agy.exe")
+    @patch("nodes.subprocess.run", return_value=subprocess.CompletedProcess([], 1, "", "invalid model"))
+    def test_cleanup_failure_does_not_hide_cli_error(self, run, which):
+        paths = []
+        real_rmtree = shutil.rmtree
+        def fail_cleanup(path):
+            paths.append(path)
+            raise PermissionError("directory in use")
+        try:
+            with patch("nodes.shutil.rmtree", side_effect=fail_cleanup), contextlib.redirect_stdout(stdio.StringIO()) as printed:
+                with self.assertRaisesRegex(RuntimeError, "invalid model"):
+                    CLIImageGenerator.execute("test", 1, provider="antigravity")
+            self.assertIn("directory in use", printed.getvalue())
+        finally:
+            for path in paths:
+                real_rmtree(path)
+
 
 if __name__ == "__main__":
     unittest.main()
