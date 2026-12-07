@@ -1,0 +1,100 @@
+import contextlib
+import io as stdio
+import math
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+import numpy as np
+import torch
+from PIL import Image
+
+from nodes import CLIImageGenerator, _split_args
+
+
+class NodeTests(unittest.TestCase):
+    def test_schema_and_cache(self):
+        schema = CLIImageGenerator.GET_SCHEMA()
+        self.assertEqual(schema.node_id, "CLIImageGenerator")
+        self.assertTrue(math.isnan(CLIImageGenerator.fingerprint_inputs()))
+
+    @patch("nodes.shutil.which", return_value="codex.exe")
+    @patch("nodes.subprocess.run")
+    def test_batch_stdin_nested_output_and_cleanup(self, run, which):
+        captured = {}
+
+        def simulate(command, **kwargs):
+            captured.update(command=command, kwargs=kwargs)
+            output = Path(command[command.index("-C") + 1])
+            captured["temp"] = output.parent
+            references = [Path(command[i + 1]) for i, arg in enumerate(command) if arg == "-i"]
+            self.assertEqual(len(references), 2)
+            self.assertTrue(all(path.is_file() for path in references))
+            self.assertEqual(Image.open(references[1]).getpixel((0, 0)), (255, 255, 255))
+            (output / "nested").mkdir()
+            Image.new("RGBA", (2, 3), (255, 128, 0, 255)).save(output / "nested" / "result.png")
+            return subprocess.CompletedProcess(command, 0, "out", "err")
+
+        run.side_effect = simulate
+        references = torch.stack((torch.zeros((2, 2, 3)), torch.ones((2, 2, 3))))
+        result = CLIImageGenerator.execute("line 1\n特殊 & text", 7, references, '-m "test model"')
+        image, log = result.result
+        self.assertEqual(tuple(image.shape), (1, 3, 2, 3))
+        self.assertEqual(image.dtype, torch.float32)
+        np.testing.assert_allclose(image[0, 0, 0].numpy(), [1, 128 / 255, 0])
+        self.assertEqual(log, "outerr")
+        self.assertEqual(captured["command"][-1], "-")
+        self.assertIn("line 1\n特殊 & text", captured["kwargs"]["input"])
+        self.assertEqual(captured["kwargs"]["timeout"], 7)
+        self.assertFalse(captured["kwargs"]["shell"])
+        self.assertFalse(captured["temp"].exists())
+
+    @patch("nodes.shutil.which", return_value="codex.exe")
+    @patch("nodes.subprocess.run")
+    def test_failures_include_logs_and_cleanup(self, run, which):
+        for failure, expected in [
+            (subprocess.CompletedProcess([], 2, "stdout", "stderr"), "code 2"),
+            (subprocess.CompletedProcess([], 0, "stdout", "stderr"), "no image"),
+            (subprocess.TimeoutExpired([], 1, output=b"stdout", stderr=b"stderr"), "timed out"),
+        ]:
+            with self.subTest(expected=expected):
+                paths = []
+                def simulate(command, **kwargs):
+                    paths.append(Path(command[command.index("-C") + 1]).parent)
+                    if isinstance(failure, Exception):
+                        raise failure
+                    return failure
+                run.side_effect = simulate
+                with contextlib.redirect_stdout(stdio.StringIO()), self.assertRaises(RuntimeError) as error:
+                    CLIImageGenerator.execute("test", 1)
+                self.assertIn(expected, str(error.exception))
+                self.assertIn("stdoutstderr", str(error.exception))
+                self.assertFalse(paths[0].exists())
+
+    def test_windows_extra_args_preserve_paths(self):
+        with patch("nodes.os.name", "nt"):
+            self.assertEqual(_split_args(r'-m "my model" --config "C:\some path\file"'),
+                             ["-m", "my model", "--config", r"C:\some path\file"])
+
+    @patch("nodes.shutil.which", return_value="codex.exe")
+    @patch("nodes.subprocess.run")
+    def test_keep_temp_on_failure(self, run, which):
+        paths = []
+        def simulate(command, **kwargs):
+            paths.append(Path(command[command.index("-C") + 1]).parent)
+            return subprocess.CompletedProcess(command, 1, "", "failure")
+        run.side_effect = simulate
+        try:
+            with contextlib.redirect_stdout(stdio.StringIO()) as printed, self.assertRaises(RuntimeError):
+                CLIImageGenerator.execute("test", 1, keep_temp=True)
+            self.assertTrue(paths[0].is_dir())
+            self.assertIn(str(paths[0]), printed.getvalue())
+        finally:
+            if paths:
+                shutil.rmtree(paths[0])
+
+
+if __name__ == "__main__":
+    unittest.main()
