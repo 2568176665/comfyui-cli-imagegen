@@ -2,7 +2,7 @@
 
 ComfyUI 自定义节点，通过本机 Codex CLI 或 Antigravity CLI 生成图片。需要在运行 ComfyUI 的环境中安装并登录所选 CLI，且在 `PATH` 中可找到 `codex` 或 `agy`；CLI 账户、模型和配置须支持图片生成。
 
-重启 ComfyUI 后添加 `CLI 图像生成器 (CLI Image Generator)` 节点。输入提示词和超时时间，可选连接一批参考图、填写额外的 Codex 参数，或启用“保留临时文件”。额外参数按命令行参数解析，例如 `-m model-name`。节点每次执行都会重新生成，输出 RGB 图片和 CLI 的 stdout、stderr；出错时工作流中断并显示日志。
+重启 ComfyUI 后添加 `CLI 图像生成器 (CLI Image Generator)` 节点。输入提示词和超时时间，可选连接参考图，使用“更多参考图”添加多个图片接口，每个接口也支持图片批次。还可填写额外的 CLI 参数或启用“保留临时文件”。节点每次执行都会重新生成，输出 RGB 图片；出错时工作流中断并显示 CLI 日志。
 
 “调用工具”选择 `codex` 或 `antigravity`，默认为 `codex`。节点默认使用所选 CLI 的模型配置；附加参数须符合所选工具的参数格式。Antigravity 调用会在用户提示词前加入生图指令，并提供参考图路径；能否读取参考图和生成图片取决于工具及模型。
 

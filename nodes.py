@@ -74,11 +74,15 @@ class CLIImageGenerator(io.ComfyNode):
                 io.String.Input("prompt", display_name="提示词", multiline=True),
                 io.Int.Input("timeout", display_name="超时时间（秒）", default=180, min=1),
                 io.Image.Input("reference_image", display_name="参考图", optional=True),
+                io.Autogrow.Input("reference_images", display_name="更多参考图", optional=True,
+                                  template=io.Autogrow.TemplatePrefix(
+                                      input=io.Image.Input("reference", display_name="参考图"),
+                                      prefix="reference_", min=0, max=100)),
                 io.String.Input("extra_args", display_name="附加参数", default="", optional=True),
                 io.Boolean.Input("keep_temp", display_name="保留临时文件", default=False, optional=True),
                 io.Combo.Input("provider", options=["codex", "antigravity"], display_name="调用工具", optional=True),
             ],
-            outputs=[io.Image.Output(display_name="图像"), io.String.Output(display_name="执行日志")],
+            outputs=[io.Image.Output(display_name="图像")],
         )
 
     @classmethod
@@ -87,7 +91,7 @@ class CLIImageGenerator(io.ComfyNode):
 
     @classmethod
     def execute(cls, prompt, timeout, reference_image=None, extra_args="", keep_temp=False,
-                provider="codex"):
+                provider="codex", reference_images=None):
         if provider not in ("codex", "antigravity"):
             raise ValueError(f"Unsupported CLI: {provider}")
         cli_name = "codex" if provider == "codex" else "agy"
@@ -111,10 +115,15 @@ class CLIImageGenerator(io.ComfyNode):
                 command = [executable, "--settings", json.dumps(settings, ensure_ascii=False)]
             command.extend(_split_args(extra_args))
             references = []
-            if reference_image is not None:
-                for index, image in enumerate(reference_image):
+            batches = [reference_image] if reference_image is not None else []
+            if reference_images:
+                batches.extend(reference_images[name] for name in sorted(
+                    reference_images, key=lambda name: int(name.rsplit("_", 1)[-1]))
+                    if reference_images[name] is not None)
+            for batch in batches:
+                for image in batch:
                     pixels = np.clip(image.detach().cpu().numpy() * 255.0, 0, 255).astype(np.uint8)
-                    path = input_dir / f"reference_{index}.png"
+                    path = input_dir / f"reference_{len(references)}.png"
                     Image.fromarray(pixels).save(path)
                     references.append(path)
             full_prompt = (f"{prompt}\n\nSave the final generated image as a PNG file "
@@ -177,7 +186,7 @@ class CLIImageGenerator(io.ComfyNode):
                 image = Image.open(original)
             with image:
                 pixels = np.array(image.convert("RGB"), dtype=np.float32) / 255.0
-            return io.NodeOutput(torch.from_numpy(pixels).unsqueeze(0), log)
+            return io.NodeOutput(torch.from_numpy(pixels).unsqueeze(0))
         finally:
             if keep_temp:
                 print(f"CLI Image Generator temporary directory: {temp_dir}", flush=True)

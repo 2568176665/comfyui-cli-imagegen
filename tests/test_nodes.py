@@ -22,8 +22,8 @@ class NodeTests(unittest.TestCase):
         self.assertEqual(schema.node_id, "CLIImageGenerator")
         self.assertEqual(schema.display_name, "CLI 图像生成器 (CLI Image Generator)")
         self.assertEqual([item.display_name for item in schema.inputs],
-                         ["提示词", "超时时间（秒）", "参考图", "附加参数", "保留临时文件", "调用工具"])
-        self.assertEqual([item.display_name for item in schema.outputs], ["图像", "执行日志"])
+                         ["提示词", "超时时间（秒）", "参考图", "更多参考图", "附加参数", "保留临时文件", "调用工具"])
+        self.assertEqual([item.display_name for item in schema.outputs], ["图像"])
         self.assertTrue(math.isnan(CLIImageGenerator.fingerprint_inputs()))
 
     @patch("nodes.shutil.which", return_value="codex.exe")
@@ -36,21 +36,22 @@ class NodeTests(unittest.TestCase):
             output = Path(command[command.index("-C") + 1])
             captured["temp"] = output.parent
             references = [Path(command[i + 1]) for i, arg in enumerate(command) if arg == "-i"]
-            self.assertEqual(len(references), 2)
+            self.assertEqual(len(references), 4)
             self.assertTrue(all(path.is_file() for path in references))
             self.assertEqual(Image.open(references[1]).getpixel((0, 0)), (255, 255, 255))
+            self.assertEqual(Image.open(references[2]).getpixel((0, 0)), (127, 127, 127))
             (output / "nested").mkdir()
             Image.new("RGBA", (2, 3), (255, 128, 0, 255)).save(output / "nested" / "result.png")
             return subprocess.CompletedProcess(command, 0, "out", "err")
 
         run.side_effect = simulate
         references = torch.stack((torch.zeros((2, 2, 3)), torch.ones((2, 2, 3))))
-        result = CLIImageGenerator.execute("line 1\n特殊 & text", 7, references, '-m "test model"')
-        image, log = result.result
+        extra = {"reference_1": torch.ones((1, 1, 1, 3)), "reference_0": torch.full((1, 1, 1, 3), 0.5)}
+        result = CLIImageGenerator.execute("line 1\n特殊 & text", 7, references, '-m "test model"', reference_images=extra)
+        image, = result.result
         self.assertEqual(tuple(image.shape), (1, 3, 2, 3))
         self.assertEqual(image.dtype, torch.float32)
         np.testing.assert_allclose(image[0, 0, 0].numpy(), [1, 128 / 255, 0])
-        self.assertEqual(log, "outerr")
         self.assertEqual(captured["command"][-1], "-")
         self.assertTrue(captured["kwargs"]["input"].startswith("line 1\n特殊 & text"))
         self.assertNotIn("--model", captured["command"])
@@ -103,14 +104,17 @@ class NodeTests(unittest.TestCase):
             reference = kwargs["cwd"].parent / "input" / "reference_0.png"
             self.assertTrue(reference.is_file())
             self.assertIn(str(reference), command[-1])
+            second = kwargs["cwd"].parent / "input" / "reference_1.png"
+            self.assertTrue(second.is_file())
+            self.assertIn(str(second), command[-1])
             Image.new("RGB", (1, 1)).save(kwargs["cwd"] / "result.png")
             return subprocess.CompletedProcess(command, 0, "ok", "")
         run.side_effect = simulate
-        image, log = CLIImageGenerator.execute("特殊提示词", 10, torch.zeros((1, 1, 1, 3)),
-                                               provider="antigravity").result
+        image, = CLIImageGenerator.execute("特殊提示词", 10, torch.zeros((1, 1, 1, 3)),
+                                           provider="antigravity",
+                                           reference_images={"reference_0": torch.ones((1, 1, 1, 3))}).result
         which.assert_called_once_with("agy")
         self.assertEqual(tuple(image.shape), (1, 1, 1, 3))
-        self.assertEqual(log, "ok")
 
     def test_antigravity_artifact_is_new_and_in_brain(self):
         with tempfile.TemporaryDirectory() as home, patch("nodes.Path.home", return_value=Path(home)):
@@ -152,10 +156,9 @@ class NodeTests(unittest.TestCase):
 
             run.side_effect = simulate
             with patch("nodes.Image.open", side_effect=open_image), contextlib.redirect_stdout(stdio.StringIO()) as printed:
-                image, log = CLIImageGenerator.execute("test", 10).result
+                image, = CLIImageGenerator.execute("test", 10).result
             self.assertEqual(tuple(image.shape), (1, 2, 2, 3))
             self.assertIn("using Codex original", printed.getvalue())
-            self.assertIn(thread_id, log)
 
     @patch("nodes.shutil.which", return_value="codex.exe")
     @patch("nodes.subprocess.run")
