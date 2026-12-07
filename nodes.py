@@ -35,6 +35,8 @@ class CLIImageGenerator(io.ComfyNode):
                 io.Image.Input("reference_image", display_name="参考图", optional=True),
                 io.String.Input("extra_args", display_name="附加参数", default="", optional=True),
                 io.Boolean.Input("keep_temp", display_name="保留临时文件", default=False, optional=True),
+                io.Combo.Input("provider", options=["codex", "antigravity"], display_name="调用工具", optional=True),
+                io.String.Input("model", display_name="模型名称", default="", optional=True),
             ],
             outputs=[io.Image.Output(display_name="图像"), io.String.Output(display_name="执行日志")],
         )
@@ -44,10 +46,14 @@ class CLIImageGenerator(io.ComfyNode):
         return float("nan")
 
     @classmethod
-    def execute(cls, prompt, timeout, reference_image=None, extra_args="", keep_temp=False):
-        executable = shutil.which("codex")
+    def execute(cls, prompt, timeout, reference_image=None, extra_args="", keep_temp=False,
+                provider="codex", model=""):
+        if provider not in ("codex", "antigravity"):
+            raise ValueError(f"Unsupported CLI: {provider}")
+        cli_name = "codex" if provider == "codex" else "agy"
+        executable = shutil.which(cli_name)
         if not executable:
-            raise RuntimeError("Cannot find codex on PATH. Install Codex CLI and restart ComfyUI.")
+            raise RuntimeError(f"Cannot find {cli_name} on PATH. Install it and restart ComfyUI.")
 
         temp_dir = Path(tempfile.mkdtemp(prefix="comfyui_cli_imagegen_"))
         try:
@@ -55,38 +61,55 @@ class CLIImageGenerator(io.ComfyNode):
             output_dir = temp_dir / "output"
             input_dir.mkdir()
             output_dir.mkdir()
-            command = [executable, "exec", "--enable", "image_generation", "--skip-git-repo-check",
-                       "--ephemeral", "-s", "workspace-write", "-C", str(output_dir)]
+            if provider == "codex":
+                command = [executable, "exec", "--enable", "image_generation", "--skip-git-repo-check",
+                           "--ephemeral", "-s", "workspace-write", "-C", str(output_dir)]
+            else:
+                command = [executable]
+            if model.strip():
+                command.extend(["--model", model.strip()])
             command.extend(_split_args(extra_args))
+            references = []
             if reference_image is not None:
                 for index, image in enumerate(reference_image):
                     pixels = np.clip(image.detach().cpu().numpy() * 255.0, 0, 255).astype(np.uint8)
                     path = input_dir / f"reference_{index}.png"
                     Image.fromarray(pixels).save(path)
-                    command.extend(["-i", str(path)])
-            command.append("-")
+                    references.append(path)
             full_prompt = (f"{prompt}\n\nSave the final generated image as a PNG file "
                            "inside the current working directory.")
+            if provider == "codex":
+                for path in references:
+                    command.extend(["-i", str(path)])
+                command.append("-")
+                stdin_options = {"input": full_prompt}
+            else:
+                full_prompt += f"\nThe output directory is: {output_dir}"
+                if references:
+                    full_prompt += "\nUse these reference images:\n" + "\n".join(str(path) for path in references)
+                command.extend(["-p", full_prompt])
+                stdin_options = {"stdin": subprocess.DEVNULL}
             try:
-                result = subprocess.run(command, input=full_prompt, capture_output=True, text=True,
-                                        encoding="utf-8", errors="replace", timeout=timeout, shell=False)
+                result = subprocess.run(command, cwd=output_dir, capture_output=True, text=True,
+                                        encoding="utf-8", errors="replace", timeout=timeout, shell=False,
+                                        **stdin_options)
             except subprocess.TimeoutExpired as exc:
                 log = _log_text(exc.stdout) + _log_text(exc.stderr)
-                message = f"Codex timed out after {timeout} seconds.\n{log}"
+                message = f"{cli_name} timed out after {timeout} seconds.\n{log}"
                 print(message, flush=True)
                 raise RuntimeError(message) from exc
             except OSError as exc:
-                raise RuntimeError(f"Could not start Codex: {exc}") from exc
+                raise RuntimeError(f"Could not start {cli_name}: {exc}") from exc
 
             log = result.stdout + result.stderr
             if result.returncode:
-                message = f"Codex exited with code {result.returncode}.\n{log}"
+                message = f"{cli_name} exited with code {result.returncode}.\n{log}"
                 print(message, flush=True)
                 raise RuntimeError(message)
             images = [path for path in output_dir.rglob("*")
                       if path.is_file() and path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}]
             if not images:
-                message = f"Codex exited successfully but generated no image in {output_dir}.\n{log}"
+                message = f"{cli_name} exited successfully but generated no image in {output_dir}.\n{log}"
                 print(message, flush=True)
                 raise RuntimeError(message)
             with Image.open(max(images, key=lambda path: path.stat().st_mtime_ns)) as image:

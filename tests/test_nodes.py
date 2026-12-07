@@ -20,7 +20,7 @@ class NodeTests(unittest.TestCase):
         self.assertEqual(schema.node_id, "CLIImageGenerator")
         self.assertEqual(schema.display_name, "CLI 图像生成器 (CLI Image Generator)")
         self.assertEqual([item.display_name for item in schema.inputs],
-                         ["提示词", "超时时间（秒）", "参考图", "附加参数", "保留临时文件"])
+                         ["提示词", "超时时间（秒）", "参考图", "附加参数", "保留临时文件", "调用工具", "模型名称"])
         self.assertEqual([item.display_name for item in schema.outputs], ["图像", "执行日志"])
         self.assertTrue(math.isnan(CLIImageGenerator.fingerprint_inputs()))
 
@@ -81,6 +81,35 @@ class NodeTests(unittest.TestCase):
         with patch("nodes.os.name", "nt"):
             self.assertEqual(_split_args(r'-m "my model" --config "C:\some path\file"'),
                              ["-m", "my model", "--config", r"C:\some path\file"])
+
+    @patch("nodes.shutil.which", return_value="agy.exe")
+    @patch("nodes.subprocess.run")
+    def test_antigravity_model_and_reference(self, run, which):
+        def simulate(command, **kwargs):
+            self.assertEqual(command[:4], ["agy.exe", "--model", "chosen-model", "-p"])
+            self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
+            self.assertIn("特殊提示词", command[-1])
+            reference = kwargs["cwd"].parent / "input" / "reference_0.png"
+            self.assertTrue(reference.is_file())
+            self.assertIn(str(reference), command[-1])
+            Image.new("RGB", (1, 1)).save(kwargs["cwd"] / "result.png")
+            return subprocess.CompletedProcess(command, 0, "ok", "")
+        run.side_effect = simulate
+        image, log = CLIImageGenerator.execute("特殊提示词", 10, torch.zeros((1, 1, 1, 3)),
+                                               provider="antigravity", model="chosen-model").result
+        which.assert_called_once_with("agy")
+        self.assertEqual(tuple(image.shape), (1, 1, 1, 3))
+        self.assertEqual(log, "ok")
+
+    @patch("nodes.shutil.which", return_value="codex.exe")
+    @patch("nodes.subprocess.run")
+    def test_codex_model_argument(self, run, which):
+        def simulate(command, **kwargs):
+            self.assertEqual(command[command.index("--model") + 1], "chosen-model")
+            Image.new("RGB", (1, 1)).save(kwargs["cwd"] / "result.png")
+            return subprocess.CompletedProcess(command, 0, "", "")
+        run.side_effect = simulate
+        CLIImageGenerator.execute("test", 10, model="chosen-model")
 
     @patch("nodes.shutil.which", return_value="codex.exe")
     @patch("nodes.subprocess.run")
