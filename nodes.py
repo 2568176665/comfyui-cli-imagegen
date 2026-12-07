@@ -28,15 +28,15 @@ class CLIImageGenerator(io.ComfyNode):
     @classmethod
     def define_schema(cls):
         return io.Schema(
-            node_id="CLIImageGenerator", display_name="CLI Image Generator", category="image",
+            node_id="CLIImageGenerator", display_name="CLI 图像生成器 (CLI Image Generator)", category="image",
             inputs=[
-                io.String.Input("prompt", multiline=True),
-                io.Int.Input("timeout", default=180, min=1),
-                io.Image.Input("reference_image", optional=True),
-                io.String.Input("extra_args", default="", optional=True),
-                io.Boolean.Input("keep_temp", default=False, optional=True),
+                io.String.Input("prompt", display_name="提示词", multiline=True),
+                io.Int.Input("timeout", display_name="超时时间（秒）", default=180, min=1),
+                io.Image.Input("reference_image", display_name="参考图", optional=True),
+                io.String.Input("extra_args", display_name="附加参数", default="", optional=True),
+                io.Boolean.Input("keep_temp", display_name="保留临时文件", default=False, optional=True),
             ],
-            outputs=[io.Image.Output(display_name="image"), io.String.Output(display_name="log")],
+            outputs=[io.Image.Output(display_name="图像"), io.String.Output(display_name="执行日志")],
         )
 
     @classmethod

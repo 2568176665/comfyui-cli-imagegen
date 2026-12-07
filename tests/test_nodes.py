@@ -18,6 +18,10 @@ class NodeTests(unittest.TestCase):
     def test_schema_and_cache(self):
         schema = CLIImageGenerator.GET_SCHEMA()
         self.assertEqual(schema.node_id, "CLIImageGenerator")
+        self.assertEqual(schema.display_name, "CLI 图像生成器 (CLI Image Generator)")
+        self.assertEqual([item.display_name for item in schema.inputs],
+                         ["提示词", "超时时间（秒）", "参考图", "附加参数", "保留临时文件"])
+        self.assertEqual([item.display_name for item in schema.outputs], ["图像", "执行日志"])
         self.assertTrue(math.isnan(CLIImageGenerator.fingerprint_inputs()))
 
     @patch("nodes.shutil.which", return_value="codex.exe")
