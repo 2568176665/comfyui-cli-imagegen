@@ -1,11 +1,15 @@
 import os
 import json
+import re
 import shlex
 import shutil
 import subprocess
 import tempfile
+import time
 import uuid
 from pathlib import Path
+from urllib.parse import urlsplit
+from urllib.request import url2pathname
 
 import numpy as np
 import torch
@@ -44,6 +48,21 @@ def _codex_original(stdout, output_path):
                           and p.stat().st_size == output_path.stat().st_size]
             return candidates[0] if len(candidates) == 1 else None
     return None
+
+
+def _antigravity_artifact(stdout, started_ns):
+    root = (Path.home() / ".gemini" / "antigravity-cli" / "brain").resolve()
+    candidates = set()
+    for uri in re.findall(r"file://[^\s)\]>\"']+", stdout):
+        parts = urlsplit(uri)
+        if parts.netloc not in ("", "localhost"):
+            continue
+        path = Path(url2pathname(parts.path)).resolve()
+        if not path.is_relative_to(root) or path.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp"}:
+            continue
+        if path.is_file() and path.stat().st_mtime_ns >= started_ns:
+            candidates.add(path)
+    return next(iter(candidates)) if len(candidates) == 1 else None
 
 
 class CLIImageGenerator(io.ComfyNode):
@@ -112,9 +131,11 @@ class CLIImageGenerator(io.ComfyNode):
                 full_prompt += f"\nThe output directory is: {output_dir}"
                 if references:
                     full_prompt += "\nUse these reference images:\n" + "\n".join(str(path) for path in references)
+                full_prompt += "\nIf the image tool saves an artifact elsewhere, return its exact file:// URL."
                 command.extend(["-p", full_prompt])
                 stdin_options = {"stdin": subprocess.DEVNULL}
             try:
+                started_ns = time.time_ns()
                 result = subprocess.run(command, cwd=output_dir, capture_output=True, text=True,
                                         encoding="utf-8", errors="replace", timeout=timeout, shell=False,
                                         **stdin_options)
@@ -133,6 +154,10 @@ class CLIImageGenerator(io.ComfyNode):
                 raise RuntimeError(message)
             images = [path for path in output_dir.rglob("*")
                       if path.is_file() and path.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}]
+            if not images and provider == "antigravity":
+                artifact = _antigravity_artifact(result.stdout, started_ns)
+                if artifact:
+                    images = [artifact]
             if not images:
                 message = f"{cli_name} exited successfully but generated no image in {output_dir}.\n{log}"
                 print(message, flush=True)

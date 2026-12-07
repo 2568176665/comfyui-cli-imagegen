@@ -13,7 +13,7 @@ import numpy as np
 import torch
 from PIL import Image
 
-from nodes import CLIImageGenerator, _split_args
+from nodes import CLIImageGenerator, _antigravity_artifact, _split_args
 
 
 class NodeTests(unittest.TestCase):
@@ -118,6 +118,22 @@ class NodeTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0, "", "")
         run.side_effect = simulate
         CLIImageGenerator.execute("test", 10, model="chosen-model")
+
+    def test_antigravity_artifact_is_new_and_in_brain(self):
+        with tempfile.TemporaryDirectory() as home, patch("nodes.Path.home", return_value=Path(home)):
+            folder = Path(home) / ".gemini" / "antigravity-cli" / "brain" / "session"
+            folder.mkdir(parents=True)
+            artifact = folder / "generated image.jpg"
+            Image.new("RGB", (2, 2)).save(artifact)
+            uri = artifact.as_uri()
+            self.assertEqual(_antigravity_artifact(f"![result]({uri})", artifact.stat().st_mtime_ns), artifact.resolve())
+            self.assertIsNone(_antigravity_artifact(uri, artifact.stat().st_mtime_ns + 1))
+            other = Path(home) / "other.jpg"
+            Image.new("RGB", (1, 1)).save(other)
+            self.assertIsNone(_antigravity_artifact(other.as_uri(), 0))
+            second = folder / "second.jpg"
+            Image.new("RGB", (1, 1)).save(second)
+            self.assertIsNone(_antigravity_artifact(uri + " " + second.as_uri(), 0))
 
     @patch("nodes.shutil.which", return_value="codex.exe")
     @patch("nodes.subprocess.run")
