@@ -13,7 +13,7 @@ import numpy as np
 import torch
 from PIL import Image
 
-from nodes import CLIImageGenerator, _antigravity_artifact, _model_options, _split_args
+from nodes import CLIImageGenerator, _antigravity_artifact, _split_args
 
 
 class NodeTests(unittest.TestCase):
@@ -22,7 +22,7 @@ class NodeTests(unittest.TestCase):
         self.assertEqual(schema.node_id, "CLIImageGenerator")
         self.assertEqual(schema.display_name, "CLI 图像生成器 (CLI Image Generator)")
         self.assertEqual([item.display_name for item in schema.inputs],
-                         ["提示词", "超时时间（秒）", "参考图", "附加参数", "保留临时文件", "调用工具", "自定义代理模型名称", "选择代理模型"])
+                         ["提示词", "超时时间（秒）", "参考图", "附加参数", "保留临时文件", "调用工具"])
         self.assertEqual([item.display_name for item in schema.outputs], ["图像", "执行日志"])
         self.assertTrue(math.isnan(CLIImageGenerator.fingerprint_inputs()))
 
@@ -52,7 +52,8 @@ class NodeTests(unittest.TestCase):
         np.testing.assert_allclose(image[0, 0, 0].numpy(), [1, 128 / 255, 0])
         self.assertEqual(log, "outerr")
         self.assertEqual(captured["command"][-1], "-")
-        self.assertIn("line 1\n特殊 & text", captured["kwargs"]["input"])
+        self.assertTrue(captured["kwargs"]["input"].startswith("line 1\n特殊 & text"))
+        self.assertNotIn("--model", captured["command"])
         self.assertEqual(captured["kwargs"]["timeout"], 7)
         self.assertFalse(captured["kwargs"]["shell"])
         self.assertFalse(captured["temp"].exists())
@@ -86,7 +87,7 @@ class NodeTests(unittest.TestCase):
 
     @patch("nodes.shutil.which", return_value="agy.exe")
     @patch("nodes.subprocess.run")
-    def test_antigravity_model_and_reference(self, run, which):
+    def test_antigravity_prompt_and_reference(self, run, which):
         def simulate(command, **kwargs):
             self.assertEqual(command[0:2], ["agy.exe", "--settings"])
             permissions = json.loads(command[2])["permissions"]["allow"]
@@ -94,9 +95,11 @@ class NodeTests(unittest.TestCase):
                                            f"read_file({kwargs['cwd'].as_posix()})",
                                            f"write_file({kwargs['cwd'].as_posix()})"])
             self.assertEqual(kwargs["cwd"], kwargs["cwd"].resolve())
-            self.assertEqual(command[3:6], ["--model", "chosen-model", "-p"])
+            self.assertEqual(command[3], "-p")
             self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
             self.assertIn("特殊提示词", command[-1])
+            self.assertTrue(command[-1].startswith("Use the image generation tool"))
+            self.assertIn("User request:\n特殊提示词", command[-1])
             reference = kwargs["cwd"].parent / "input" / "reference_0.png"
             self.assertTrue(reference.is_file())
             self.assertIn(str(reference), command[-1])
@@ -104,43 +107,10 @@ class NodeTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0, "ok", "")
         run.side_effect = simulate
         image, log = CLIImageGenerator.execute("特殊提示词", 10, torch.zeros((1, 1, 1, 3)),
-                                               provider="antigravity", model="chosen-model").result
+                                               provider="antigravity").result
         which.assert_called_once_with("agy")
         self.assertEqual(tuple(image.shape), (1, 1, 1, 3))
         self.assertEqual(log, "ok")
-
-    @patch("nodes.shutil.which", return_value="codex.exe")
-    @patch("nodes.subprocess.run")
-    def test_codex_model_argument(self, run, which):
-        def simulate(command, **kwargs):
-            self.assertEqual(command[command.index("--model") + 1], "chosen-model")
-            Image.new("RGB", (1, 1)).save(kwargs["cwd"] / "result.png")
-            return subprocess.CompletedProcess(command, 0, "", "")
-        run.side_effect = simulate
-        CLIImageGenerator.execute("test", 10, model="chosen-model")
-
-    def test_model_options_exclude_codex_agent_models(self):
-        options = _model_options()
-        self.assertFalse(any(option.startswith("codex:") for option in options))
-        self.assertIn("antigravity: gemini-4-hydrogen-low", options)
-
-    @patch("nodes.shutil.which", return_value="codex.exe")
-    @patch("nodes.subprocess.run")
-    def test_model_selection_and_custom_override(self, run, which):
-        def simulate(command, **kwargs):
-            Image.new("RGB", (1, 1)).save(kwargs["cwd"] / "result.png")
-            return subprocess.CompletedProcess(command, 0, "", "")
-        run.side_effect = simulate
-        CLIImageGenerator.execute("test", 10, model_choice="codex: selected")
-        command = run.call_args.args[0]
-        self.assertEqual(command[command.index("--model") + 1], "selected")
-        CLIImageGenerator.execute("test", 10, model="custom", model_choice="antigravity: other")
-        command = run.call_args.args[0]
-        self.assertEqual(command[command.index("--model") + 1], "custom")
-        with self.assertRaisesRegex(ValueError, "does not match"):
-            CLIImageGenerator.execute("test", 10, model_choice="antigravity: other")
-        with self.assertRaisesRegex(ValueError, "not the image generation model"):
-            CLIImageGenerator.execute("test", 10, model="gpt-image-2")
 
     def test_antigravity_artifact_is_new_and_in_brain(self):
         with tempfile.TemporaryDirectory() as home, patch("nodes.Path.home", return_value=Path(home)):

@@ -17,11 +17,6 @@ from PIL import Image
 from comfy_api.latest import io
 
 
-def _model_options():
-    return ["默认"] + [f"antigravity: gemini-4-hydrogen-{level}"
-                       for level in ("high", "xhigh", "medium", "low")]
-
-
 def _split_args(value):
     args = shlex.split(value, posix=os.name != "nt")
     if os.name == "nt":
@@ -82,8 +77,6 @@ class CLIImageGenerator(io.ComfyNode):
                 io.String.Input("extra_args", display_name="附加参数", default="", optional=True),
                 io.Boolean.Input("keep_temp", display_name="保留临时文件", default=False, optional=True),
                 io.Combo.Input("provider", options=["codex", "antigravity"], display_name="调用工具", optional=True),
-                io.String.Input("model", display_name="自定义代理模型名称", default="", optional=True),
-                io.Combo.Input("model_choice", options=_model_options(), display_name="选择代理模型", optional=True),
             ],
             outputs=[io.Image.Output(display_name="图像"), io.String.Output(display_name="执行日志")],
         )
@@ -94,18 +87,9 @@ class CLIImageGenerator(io.ComfyNode):
 
     @classmethod
     def execute(cls, prompt, timeout, reference_image=None, extra_args="", keep_temp=False,
-                provider="codex", model="", model_choice="默认"):
+                provider="codex"):
         if provider not in ("codex", "antigravity"):
             raise ValueError(f"Unsupported CLI: {provider}")
-        model = model.strip()
-        if not model and model_choice != "默认":
-            prefix = f"{provider}: "
-            if not model_choice.startswith(prefix):
-                raise ValueError(f"Selected model does not match {provider}. Choose a matching model or use the default.")
-            model = model_choice[len(prefix):]
-        if provider == "codex" and model.lower().startswith("gpt-image-"):
-            raise ValueError("Codex --model selects the agent model, not the image generation model. "
-                             "Leave the agent model empty to use Codex's built-in image tool.")
         cli_name = "codex" if provider == "codex" else "agy"
         executable = shutil.which(cli_name)
         if not executable:
@@ -125,8 +109,6 @@ class CLIImageGenerator(io.ComfyNode):
                                                        f"read_file({output_dir.as_posix()})",
                                                        f"write_file({output_dir.as_posix()})"]}}
                 command = [executable, "--settings", json.dumps(settings, ensure_ascii=False)]
-            if model:
-                command.extend(["--model", model])
             command.extend(_split_args(extra_args))
             references = []
             if reference_image is not None:
@@ -143,6 +125,11 @@ class CLIImageGenerator(io.ComfyNode):
                 command.append("-")
                 stdin_options = {"input": full_prompt}
             else:
+                full_prompt = ("Use the image generation tool to generate or edit an image according to the "
+                               "user's request. Use the supplied reference images when present. "
+                               "If needed, delegate to the image-generator subagent and wait for the result. "
+                               "Return the generated image file URL. Do not use shell commands for image creation.\n\n"
+                               f"User request:\n{full_prompt}")
                 full_prompt += f"\nThe output directory is: {output_dir}"
                 if references:
                     full_prompt += "\nUse these reference images:\n" + "\n".join(str(path) for path in references)
