@@ -18,19 +18,8 @@ from comfy_api.latest import io
 
 
 def _model_options():
-    options = ["默认"]
-    codex_home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
-    try:
-        data = json.loads((codex_home / "models_cache.json").read_text(encoding="utf-8"))
-        models = data.get("models", [])
-        options.extend(f"codex: {item['slug']}" for item in models
-                       if isinstance(item, dict) and item.get("visibility") == "list"
-                       and isinstance(item.get("slug"), str) and item["slug"])
-    except (OSError, ValueError, AttributeError, TypeError):
-        pass
-    options.extend(f"antigravity: gemini-4-hydrogen-{level}"
-                   for level in ("high", "xhigh", "medium", "low"))
-    return options
+    return ["默认"] + [f"antigravity: gemini-4-hydrogen-{level}"
+                       for level in ("high", "xhigh", "medium", "low")]
 
 
 def _split_args(value):
@@ -93,8 +82,8 @@ class CLIImageGenerator(io.ComfyNode):
                 io.String.Input("extra_args", display_name="附加参数", default="", optional=True),
                 io.Boolean.Input("keep_temp", display_name="保留临时文件", default=False, optional=True),
                 io.Combo.Input("provider", options=["codex", "antigravity"], display_name="调用工具", optional=True),
-                io.String.Input("model", display_name="自定义模型名称", default="", optional=True),
-                io.Combo.Input("model_choice", options=_model_options(), display_name="选择模型", optional=True),
+                io.String.Input("model", display_name="自定义代理模型名称", default="", optional=True),
+                io.Combo.Input("model_choice", options=_model_options(), display_name="选择代理模型", optional=True),
             ],
             outputs=[io.Image.Output(display_name="图像"), io.String.Output(display_name="执行日志")],
         )
@@ -114,6 +103,9 @@ class CLIImageGenerator(io.ComfyNode):
             if not model_choice.startswith(prefix):
                 raise ValueError(f"Selected model does not match {provider}. Choose a matching model or use the default.")
             model = model_choice[len(prefix):]
+        if provider == "codex" and model.lower().startswith("gpt-image-"):
+            raise ValueError("Codex --model selects the agent model, not the image generation model. "
+                             "Leave the agent model empty to use Codex's built-in image tool.")
         cli_name = "codex" if provider == "codex" else "agy"
         executable = shutil.which(cli_name)
         if not executable:
