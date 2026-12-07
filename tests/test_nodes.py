@@ -13,7 +13,7 @@ import numpy as np
 import torch
 from PIL import Image
 
-from nodes import CLIImageGenerator, _antigravity_artifact, _split_args
+from nodes import CLIImageGenerator, _antigravity_artifact, _model_options, _split_args
 
 
 class NodeTests(unittest.TestCase):
@@ -22,7 +22,7 @@ class NodeTests(unittest.TestCase):
         self.assertEqual(schema.node_id, "CLIImageGenerator")
         self.assertEqual(schema.display_name, "CLI 图像生成器 (CLI Image Generator)")
         self.assertEqual([item.display_name for item in schema.inputs],
-                         ["提示词", "超时时间（秒）", "参考图", "附加参数", "保留临时文件", "调用工具", "模型名称"])
+                         ["提示词", "超时时间（秒）", "参考图", "附加参数", "保留临时文件", "调用工具", "自定义模型名称", "选择模型"])
         self.assertEqual([item.display_name for item in schema.outputs], ["图像", "执行日志"])
         self.assertTrue(math.isnan(CLIImageGenerator.fingerprint_inputs()))
 
@@ -118,6 +118,33 @@ class NodeTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0, "", "")
         run.side_effect = simulate
         CLIImageGenerator.execute("test", 10, model="chosen-model")
+
+    def test_model_options_use_codex_cache(self):
+        with tempfile.TemporaryDirectory() as home, patch.dict("os.environ", {"CODEX_HOME": home}):
+            Path(home, "models_cache.json").write_text(json.dumps({"models": [
+                {"slug": "available", "visibility": "list"},
+                {"slug": "hidden", "visibility": "hide"},
+            ]}), encoding="utf-8")
+            options = _model_options()
+            self.assertIn("codex: available", options)
+            self.assertNotIn("codex: hidden", options)
+            self.assertIn("antigravity: gemini-4-hydrogen-low", options)
+
+    @patch("nodes.shutil.which", return_value="codex.exe")
+    @patch("nodes.subprocess.run")
+    def test_model_selection_and_custom_override(self, run, which):
+        def simulate(command, **kwargs):
+            Image.new("RGB", (1, 1)).save(kwargs["cwd"] / "result.png")
+            return subprocess.CompletedProcess(command, 0, "", "")
+        run.side_effect = simulate
+        CLIImageGenerator.execute("test", 10, model_choice="codex: selected")
+        command = run.call_args.args[0]
+        self.assertEqual(command[command.index("--model") + 1], "selected")
+        CLIImageGenerator.execute("test", 10, model="custom", model_choice="antigravity: other")
+        command = run.call_args.args[0]
+        self.assertEqual(command[command.index("--model") + 1], "custom")
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            CLIImageGenerator.execute("test", 10, model_choice="antigravity: other")
 
     def test_antigravity_artifact_is_new_and_in_brain(self):
         with tempfile.TemporaryDirectory() as home, patch("nodes.Path.home", return_value=Path(home)):
