@@ -3,6 +3,7 @@ import io as stdio
 import math
 import shutil
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -110,6 +111,45 @@ class NodeTests(unittest.TestCase):
             return subprocess.CompletedProcess(command, 0, "", "")
         run.side_effect = simulate
         CLIImageGenerator.execute("test", 10, model="chosen-model")
+
+    @patch("nodes.shutil.which", return_value="codex.exe")
+    @patch("nodes.subprocess.run")
+    def test_inaccessible_output_uses_matching_session_original(self, run, which):
+        thread_id = "01a24f53-7d4d-77d3-9ace-fb21ea4c511d"
+        real_open = Image.open
+        with tempfile.TemporaryDirectory() as home, patch.dict("os.environ", {"CODEX_HOME": home}):
+            original_dir = Path(home) / "generated_images" / thread_id
+            original_dir.mkdir(parents=True)
+            original = original_dir / "original.png"
+            Image.new("RGB", (2, 2), "red").save(original)
+
+            def simulate(command, **kwargs):
+                self.assertIn("--json", command)
+                shutil.copyfile(original, kwargs["cwd"] / "result.png")
+                return subprocess.CompletedProcess(command, 0,
+                    '{"type":"thread.started","thread_id":"' + thread_id + '"}\n', "")
+
+            def open_image(path, *args, **kwargs):
+                if Path(path).name == "result.png":
+                    raise PermissionError("sandbox file")
+                return real_open(path, *args, **kwargs)
+
+            run.side_effect = simulate
+            with patch("nodes.Image.open", side_effect=open_image), contextlib.redirect_stdout(stdio.StringIO()) as printed:
+                image, log = CLIImageGenerator.execute("test", 10).result
+            self.assertEqual(tuple(image.shape), (1, 2, 2, 3))
+            self.assertIn("using Codex original", printed.getvalue())
+            self.assertIn(thread_id, log)
+
+    @patch("nodes.shutil.which", return_value="codex.exe")
+    @patch("nodes.subprocess.run")
+    def test_inaccessible_output_without_session_match_fails(self, run, which):
+        def simulate(command, **kwargs):
+            Image.new("RGB", (1, 1)).save(kwargs["cwd"] / "result.png")
+            return subprocess.CompletedProcess(command, 0, '{"type":"thread.started","thread_id":"../other"}', "")
+        run.side_effect = simulate
+        with patch("nodes.Image.open", side_effect=PermissionError("denied")), self.assertRaisesRegex(RuntimeError, "no uniquely matching"):
+            CLIImageGenerator.execute("test", 10)
 
     @patch("nodes.shutil.which", return_value="codex.exe")
     @patch("nodes.subprocess.run")

@@ -1,8 +1,10 @@
 import os
+import json
 import shlex
 import shutil
 import subprocess
 import tempfile
+import uuid
 from pathlib import Path
 
 import numpy as np
@@ -22,6 +24,26 @@ def _log_text(value):
     if isinstance(value, bytes):
         return value.decode("utf-8", errors="replace")
     return value or ""
+
+
+def _codex_original(stdout, output_path):
+    for line in stdout.splitlines():
+        try:
+            event = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(event, dict) and event.get("type") == "thread.started":
+            try:
+                thread_id = str(uuid.UUID(event["thread_id"]))
+            except (KeyError, ValueError, TypeError, AttributeError):
+                return None
+            codex_home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
+            image_dir = codex_home / "generated_images" / thread_id
+            candidates = [p for p in image_dir.glob("*") if p.is_file()
+                          and p.suffix.lower() in {".png", ".jpg", ".jpeg", ".webp"}
+                          and p.stat().st_size == output_path.stat().st_size]
+            return candidates[0] if len(candidates) == 1 else None
+    return None
 
 
 class CLIImageGenerator(io.ComfyNode):
@@ -62,7 +84,7 @@ class CLIImageGenerator(io.ComfyNode):
             input_dir.mkdir()
             output_dir.mkdir()
             if provider == "codex":
-                command = [executable, "exec", "--enable", "image_generation", "--skip-git-repo-check",
+                command = [executable, "exec", "--json", "--enable", "image_generation", "--skip-git-repo-check",
                            "--ephemeral", "-s", "workspace-write", "-C", str(output_dir)]
             else:
                 command = [executable]
@@ -112,7 +134,18 @@ class CLIImageGenerator(io.ComfyNode):
                 message = f"{cli_name} exited successfully but generated no image in {output_dir}.\n{log}"
                 print(message, flush=True)
                 raise RuntimeError(message)
-            with Image.open(max(images, key=lambda path: path.stat().st_mtime_ns)) as image:
+            output_path = max(images, key=lambda path: path.stat().st_mtime_ns)
+            try:
+                image = Image.open(output_path)
+            except PermissionError as exc:
+                original = _codex_original(result.stdout, output_path) if provider == "codex" else None
+                if original is None:
+                    raise RuntimeError(f"Cannot read generated image {output_path}; no uniquely matching "
+                                       f"Codex original was found.\n{log}") from exc
+                print(f"CLI Image Generator: output is inaccessible; using Codex original {original}. "
+                      "Post-processing may not be reflected.", flush=True)
+                image = Image.open(original)
+            with image:
                 pixels = np.array(image.convert("RGB"), dtype=np.float32) / 255.0
             return io.NodeOutput(torch.from_numpy(pixels).unsqueeze(0), log)
         finally:
