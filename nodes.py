@@ -77,7 +77,7 @@ class CLIImageGenerator(io.ComfyNode):
         if not executable:
             raise RuntimeError(f"Cannot find {cli_name} on PATH. Install it and restart ComfyUI.")
 
-        temp_dir = Path(tempfile.mkdtemp(prefix="comfyui_cli_imagegen_"))
+        temp_dir = Path(tempfile.mkdtemp(prefix="comfyui_cli_imagegen_")).resolve()
         try:
             input_dir = temp_dir / "input"
             output_dir = temp_dir / "output"
@@ -87,9 +87,9 @@ class CLIImageGenerator(io.ComfyNode):
                 command = [executable, "exec", "--json", "--enable", "image_generation", "--skip-git-repo-check",
                            "--ephemeral", "-s", "workspace-write", "-C", str(output_dir)]
             else:
-                settings = {"permissions": {"allow": [f"read_file({input_dir})",
-                                                       f"read_file({output_dir})",
-                                                       f"write_file({output_dir})"]}}
+                settings = {"permissions": {"allow": [f"read_file({input_dir.as_posix()})",
+                                                       f"read_file({output_dir.as_posix()})",
+                                                       f"write_file({output_dir.as_posix()})"]}}
                 command = [executable, "--settings", json.dumps(settings, ensure_ascii=False)]
             if model.strip():
                 command.extend(["--model", model.strip()])

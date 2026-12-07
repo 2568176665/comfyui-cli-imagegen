@@ -90,9 +90,10 @@ class NodeTests(unittest.TestCase):
         def simulate(command, **kwargs):
             self.assertEqual(command[0:2], ["agy.exe", "--settings"])
             permissions = json.loads(command[2])["permissions"]["allow"]
-            self.assertEqual(permissions, [f"read_file({kwargs['cwd'].parent / 'input'})",
-                                           f"read_file({kwargs['cwd']})",
-                                           f"write_file({kwargs['cwd']})"])
+            self.assertEqual(permissions, [f"read_file({(kwargs['cwd'].parent / 'input').as_posix()})",
+                                           f"read_file({kwargs['cwd'].as_posix()})",
+                                           f"write_file({kwargs['cwd'].as_posix()})"])
+            self.assertEqual(kwargs["cwd"], kwargs["cwd"].resolve())
             self.assertEqual(command[3:6], ["--model", "chosen-model", "-p"])
             self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
             self.assertIn("特殊提示词", command[-1])
