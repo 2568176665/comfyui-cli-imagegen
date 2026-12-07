@@ -1,5 +1,6 @@
 import contextlib
 import io as stdio
+import json
 import math
 import shutil
 import subprocess
@@ -87,7 +88,12 @@ class NodeTests(unittest.TestCase):
     @patch("nodes.subprocess.run")
     def test_antigravity_model_and_reference(self, run, which):
         def simulate(command, **kwargs):
-            self.assertEqual(command[:4], ["agy.exe", "--model", "chosen-model", "-p"])
+            self.assertEqual(command[0:2], ["agy.exe", "--settings"])
+            permissions = json.loads(command[2])["permissions"]["allow"]
+            self.assertEqual(permissions, [f"read_file({kwargs['cwd'].parent / 'input'})",
+                                           f"read_file({kwargs['cwd']})",
+                                           f"write_file({kwargs['cwd']})"])
+            self.assertEqual(command[3:6], ["--model", "chosen-model", "-p"])
             self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
             self.assertIn("特殊提示词", command[-1])
             reference = kwargs["cwd"].parent / "input" / "reference_0.png"

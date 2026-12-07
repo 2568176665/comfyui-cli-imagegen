@@ -87,7 +87,10 @@ class CLIImageGenerator(io.ComfyNode):
                 command = [executable, "exec", "--json", "--enable", "image_generation", "--skip-git-repo-check",
                            "--ephemeral", "-s", "workspace-write", "-C", str(output_dir)]
             else:
-                command = [executable]
+                settings = {"permissions": {"allow": [f"read_file({input_dir})",
+                                                       f"read_file({output_dir})",
+                                                       f"write_file({output_dir})"]}}
+                command = [executable, "--settings", json.dumps(settings, ensure_ascii=False)]
             if model.strip():
                 command.extend(["--model", model.strip()])
             command.extend(_split_args(extra_args))
